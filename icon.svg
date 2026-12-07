@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#4b3f9e"/><stop offset="1" stop-color="#2a2260"/>
+    </linearGradient>
+  </defs>
+  <!-- venster in Konsole-stijl -->
+  <rect x="16" y="28" width="224" height="200" rx="22" fill="url(#bg)"/>
+  <rect x="16" y="28" width="224" height="38" rx="22" fill="#6a5acd"/>
+  <rect x="16" y="48" width="224" height="18" fill="#6a5acd"/>
+  <circle cx="42" cy="47" r="7" fill="#ff6b6b"/><circle cx="64" cy="47" r="7" fill="#ffd166"/><circle cx="86" cy="47" r="7" fill="#7bd88f"/>
+  <!-- prompt >_ -->
+  <path d="M48 112 L88 140 L48 168" fill="none" stroke="#e8e4ff" stroke-width="14" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="100" y="172" width="44" height="12" rx="6" fill="#e8e4ff"/>
+  <!-- GameCube-kubus met handvat -->
+  <g transform="translate(150 96)" fill="none" stroke="#e8e4ff" stroke-width="7" stroke-linejoin="round" stroke-linecap="round">
+    <path d="M26 6 L66 6 L66 14 L26 14 Z" fill="#e8e4ff" stroke="none" opacity=".0"/>
+    <path d="M10 22 L38 8 L70 22 L70 56 L42 72 L10 56 Z"/>
+    <path d="M10 22 L42 36 L70 22 M42 36 L42 72"/>
+    <circle cx="26" cy="46" r="4.5" fill="#e8e4ff" stroke="none"/>
+  </g>
+</svg>

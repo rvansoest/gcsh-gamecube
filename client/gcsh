@@ -1,0 +1,94 @@
+#!/usr/bin/env python3
+"""gcsh client: small CLI wrapper for the gcsh SSH server on the GameCube (port 22).
+Usage: gcsh [-H host] <cmd> ...   (the host can also be set in $GCSH_HOST)
+  info | ls [path] | get <path> [local] | put <local> <path> | cp a b | mv a b | rm path | mkdir path
+  put -r <local> <path>   (resume an interrupted upload via sftp reput; may fragment the file, see README)
+  screenshot [file.png] | run <file.dol> [loader mask] | runfile <path on SD> | reset | shell
+"""
+import os
+import subprocess
+import sys
+
+
+def ssh_cmd(host, *args, stdin=None, stdout=None):
+    cmd = ["ssh", "-o", "LogLevel=ERROR", "-o", "StrictHostKeyChecking=no", host] + list(args)
+    return subprocess.run(cmd, stdin=stdin, stdout=stdout)
+
+
+def scp_cmd(*args):
+    cmd = ["scp", "-o", "LogLevel=ERROR", "-o", "StrictHostKeyChecking=no"] + list(args)
+    return subprocess.run(cmd)
+
+
+def q(a):
+    """gcsh splits on spaces and only knows "double quotes": quote paths with spaces or parentheses."""
+    return '"%s"' % a if any(c in a for c in " \t()") and not a.startswith('"') else a
+
+
+def main():
+    a = sys.argv[1:]
+    host = os.environ.get("GCSH_HOST")
+    if a[:1] == ["-H"]:
+        if len(a) < 2:
+            sys.exit("Error: -H needs a host argument.")
+        host, a = a[1], a[2:]
+    if not host:
+        sys.exit(__doc__ + "\nNo host: use -H <ip> or set GCSH_HOST.")
+    if not a or a[0] == "shell":
+        os.execvp("ssh", ["ssh", host])
+
+    cmd, args = a[0], a[1:]
+
+    if cmd in ("info", "ping"):
+        res = ssh_cmd(host, "info")
+        sys.exit(res.returncode)
+    elif cmd == "ls":
+        res = ssh_cmd(host, "ls", *map(q, args[:1]))
+        sys.exit(res.returncode)
+    elif cmd == "get":
+        if not args:
+            sys.exit("Usage: gcsh get <remote_path> [local_path]")
+        src = f"{host}:{args[0]}"
+        dst = args[1] if len(args) > 1 else os.path.basename(args[0])
+        res = scp_cmd(src, dst)
+        sys.exit(res.returncode)
+    elif cmd == "put" and args[:1] == ["-r"]:
+        if len(args) < 3:
+            sys.exit("Usage: gcsh put -r <local_path> <remote_path>")
+        esc = lambda x: '"%s"' % x.replace("\\", "\\\\").replace('"', '\\"')
+        batch = f"reput {esc(args[1])} {esc(args[2])}\n"
+        res = subprocess.run(["sftp", "-o", "LogLevel=ERROR", "-o", "StrictHostKeyChecking=no", "-b", "-", host],
+                             input=batch.encode())
+        sys.exit(res.returncode)
+    elif cmd == "put":
+        if len(args) < 2:
+            sys.exit("Usage: gcsh put [-r] <local_path> <remote_path>")
+        src = args[0]
+        dst = f"{host}:{args[1]}"
+        res = scp_cmd(src, dst)
+        sys.exit(res.returncode)
+    elif cmd in ("cp", "mv", "rm", "mkdir", "runfile", "reset"):
+        res = ssh_cmd(host, "run" if cmd == "runfile" else cmd, *map(q, args))   # the server only knows 'run <path>'; runfile is an alias
+        sys.exit(res.returncode)
+    elif cmd == "run":
+        if not args:
+            sys.exit("Usage: gcsh run <file.dol>")
+        mask = args[1:2]   # optional loader mask (see src/loader.c), for debugging a black screen
+        with open(args[0], "rb") as f:
+            res = ssh_cmd(host, "run", *mask, stdin=f)
+        sys.exit(res.returncode)
+    elif cmd == "screenshot":
+        out = args[0] if args else "screenshot.png"
+        with open(out, "wb") as f:
+            res = ssh_cmd(host, "screenshot", stdout=f)
+        if res.returncode == 0:
+            print(f"Saved as {out}")
+        sys.exit(res.returncode)
+    else:
+        # pass anything else on as a remote command
+        res = ssh_cmd(host, cmd, *args)
+        sys.exit(res.returncode)
+
+
+if __name__ == "__main__":
+    main()

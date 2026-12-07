@@ -1,0 +1,7 @@
+build/
+*.elf
+*.map
+*.dol
+hostkey.seed
+src/config_gen.h
+hosttest

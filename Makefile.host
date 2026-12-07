@@ -1,0 +1,2 @@
+hosttest: hosttest.c src/ssh.c src/shell.c src/sftp.c src/sha256.c src/mc/monocypher.c src/mc/monocypher-ed25519.c
+	$(CC) -O1 -g -Wall -Wno-unused -Isrc -Isrc/mc -o $@ $^
