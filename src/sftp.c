@@ -103,9 +103,7 @@ static void handle_pkt(sess_t *s, sftp_t *t, const uint8_t *pk, uint32_t len) {
     case FXP_WRITE: {
         handle_t *h = get_h(t, &r); uint64_t off = r64(&r); const uint8_t *d = rstr(&r, &n);
         if (!h || !h->f || r.bad) { status(s, id, FAIL, "invalid handle"); return; }
-        // niet via stdio: in "r+b" raakte bij overschrijven van een kleiner bestand een blok rond het oude einde verminkt
-        int fd = fileno(h->f);
-        if (lseek(fd, (off_t)off, SEEK_SET) < 0 || write(fd, d, n) != (ssize_t)n) { status(s, id, FAIL, "write error"); return; }
+        if (fseek(h->f, (long)off, SEEK_SET) || fwrite(d, 1, n, h->f) != n) { status(s, id, FAIL, "write error"); return; }
         status(s, id, OK, "OK"); return; }
     case FXP_LSTAT: case FXP_STAT: {
         const uint8_t *p = rstr(&r, &n); real_of(p, n, lg, rl); struct stat st;
