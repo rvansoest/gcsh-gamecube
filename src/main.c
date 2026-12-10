@@ -67,7 +67,7 @@ void plat_log(const char *fmt, ...) {
 }
 void plat_set_user(const char *n, uint32_t l) { if (l > sizeof ui_user - 1) l = sizeof ui_user - 1; memcpy(ui_user, n, l); ui_user[l] = 0; draw_status(); }
 const char *plat_info(void) {
-    snprintf(infobuf, sizeof infobuf, "gcsh/0.10 (" __DATE__ " " __TIME__ ") ip=%s sd=%s", ip, fs_ok ? "yes" : "no");
+    snprintf(infobuf, sizeof infobuf, "gcsh/0.11 (" __DATE__ " " __TIME__ ") ip=%s sd=%s", ip, fs_ok ? "yes" : "no");
     return infobuf;
 }
 uint8_t *plat_dol_buffer(uint32_t len) { (void)len; return dol_buffer(); }
@@ -190,7 +190,7 @@ int main(void) {
     SYS_SetArena1Hi((void *)(0x81700000u - 0x1000 - MAX_DOL - 0x1000));
     video_init();
     LWP_MutexInit(&ui_lock, false);
-    printf("\n\n  gcsh 0.10 (SSH)  build " __DATE__ " " __TIME__ "\n  ==============\n\n");
+    printf("\n\n  gcsh 0.11 (SSH)  build " __DATE__ " " __TIME__ "\n  ==============\n\n");
     // Eerst het netwerk, dan pas de SD: het proben van SD-slots A/B zit op hetzelfde EXI-kanaal (0) als de BBA.
     printf("BBA + DHCP...\n");
     for (;;) {

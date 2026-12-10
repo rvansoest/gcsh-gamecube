@@ -10,7 +10,7 @@
 #include <sys/stat.h>
 #include "shell.h"
 
-#define BANNER "SSH-2.0-gcsh_0.10"
+#define BANNER "SSH-2.0-gcsh_0.11"
 #define MAXPKT (256 * 1024)
 #define OUR_WIN (32 * 1024)
 #define OUR_MAXPKT 4096

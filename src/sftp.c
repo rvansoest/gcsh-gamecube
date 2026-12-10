@@ -114,7 +114,17 @@ static void handle_pkt(sess_t *s, sftp_t *t, const uint8_t *pk, uint32_t len) {
         handle_t *h = get_h(t, &r); struct stat st;
         if (!h || !h->f || fstat(fileno(h->f), &st)) { status(s, id, FAIL, "fstat failed"); return; }
         w_t w = {0}; w8(&w, FXP_ATTRS); w32(&w, id); put_attrs(&w, &st); send_pkt(s, &w); return; }
-    case FXP_SETSTAT: case FXP_FSETSTAT: status(s, id, OK, "OK"); return;   // rechten/tijden hebben geen betekenis op FAT
+    case FXP_SETSTAT: case FXP_FSETSTAT: {   // rechten/tijden hebben geen betekenis op FAT, de grootte wel: scp kort zo een overschreven bestand in
+        handle_t *h = NULL; FILE *f = NULL;
+        if (type == FXP_FSETSTAT) { h = get_h(t, &r); if (!h || !h->f) { status(s, id, FAIL, "invalid handle"); return; } f = h->f; }
+        else { const uint8_t *p = rstr(&r, &n); if (r.bad) { status(s, id, FAIL, "bad packet"); return; } real_of(p, n, lg, rl); }
+        uint32_t fl = r32(&r);
+        if (r.bad || !(fl & 1)) { status(s, id, OK, "OK"); return; }   // 1 = SSH_FILEXFER_ATTR_SIZE
+        uint64_t size = r64(&r); if (r.bad) { status(s, id, FAIL, "bad packet"); return; }
+        if (!h && !(f = fopen(rl, "r+b"))) { int e = errno; status(s, id, code_of(e), strerror(e)); return; }
+        int rc = fflush(f) || ftruncate(fileno(f), (off_t)size);
+        if (!h) rc |= fclose(f);
+        status(s, id, rc ? FAIL : OK, rc ? "truncate failed" : "OK"); return; }
     case FXP_OPENDIR: {
         const uint8_t *p = rstr(&r, &n); if (r.bad) { status(s, id, FAIL, "bad packet"); return; } real_of(p, n, lg, rl);
         int i = alloc_h(t); if (i < 0) { status(s, id, FAIL, "too many handles"); return; }
