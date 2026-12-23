@@ -4,7 +4,7 @@ Develop GameCube homebrew without swapping SD cards. Start `gcsh.dol` once; afte
 
 ![icon](icon.png)
 
-> Status: login, shell, `scp`/`sftp`, `screenshot` and `run` are verified on real hardware (GameCube + PicoBoot + LaserBear ETH2SP1 + SD2SP2). Pairing with the A button and `reset` are verified too. `runfile` (`run <path on SD>`) is verified as well.
+> Status: login, shell, `scp`/`sftp`, `screenshot` and `run` are verified on real hardware (GameCube + PicoBoot + LaserBear ETH2SP1 + SD2SP2). Pairing with the A button is verified too. `runfile` (`run <path on SD>`) is verified as well.
 
 ## Features
 **Remote access**
@@ -16,21 +16,25 @@ Develop GameCube homebrew without swapping SD cards. Start `gcsh.dol` once; afte
 - Browse and manage: `pwd`, `cd`, `ls`, `cat`, `cp`, `mv`, `rm`, `mkdir`.
 - Upload and download with `scp`, `sftp` or `ssh <ip> 'put /path' < file`; resume an interrupted upload with `sftp reput`.
 
+**Memory cards** (slot A and B)
+- `mc ls`, `mc get`, `mc put`, `mc rm`: list, back up, restore and delete saves, as `.gci` files or as plain data.
+
 **Developing and testing**
 - `run < app.dol`: send a program over the network and start it right away, without touching the SD card (up to 6 MB).
 - `run /path/app.dol`: start a program that is already on the card.
 - `screenshot`: the current screen as a PNG, to your computer or saved on the card.
-- `reset`: back to your menu (starts `/swiss-gc.dol`, otherwise a hot reset).
+- `reset`: back to your loader (`autoexec.dol`, `boot.dol`, `ipl.dol` or `swiss*.dol` in the root of the SD card, otherwise a hot reset).
+- `date` shows the clock of the console, `date YYYY-MM-DD HH:MM:SS` sets it (local time); `client/gcsh date set` uses the time of your computer.
 - `info`: version, IP address and whether an SD card was found. `speed [MB]`: measure the encrypted transfer rate
   (`tools/netspeed.py` measures the raw network speed).
 
 **On the console**
 - Shows the IP address, a status bar (waiting, pairing, connected) with who is connected, and a log.
-- **A** starts pairing for 60 seconds, **START** returns to the boot menu; any controller port.
+- **A** starts pairing for 60 seconds, **START** returns to your loader; any controller port.
 
 **On your computer**
 - Any normal SSH client works. `client/gcsh` is an optional small wrapper:
-  `gcsh -H <ip> info | ls | get | put | put -r | screenshot | run | runfile | reset | shell`.
+  `gcsh -H <ip> info | ls | get | put | put -r | mc | date | screenshot | run | runfile | reset | shell`.
 
 ## What you need
 - A GameCube that runs homebrew `.dol` files (e.g. via Swiss).
@@ -48,9 +52,31 @@ ssh <ip> run < app.dol                    # load and start a .dol over the netwo
 ssh <ip> 'put /dir/file.bin' < file.bin   # upload to the SD
 ssh <ip> cat /dir/file.bin > file.bin     # download from the SD
 scp file.bin <ip>:/dir/                   # scp/sftp work too (SFTP v3)
-ssh <ip> reset                            # starts /swiss-gc.dol from the SD (back to your menu); falls back to a hot reset (original IPL)
+ssh <ip> reset                            # back to the loader on the SD card; falls back to a hot reset (original IPL)
 ```
-Shell commands: `help pwd cd ls cat cp mv rm mkdir info screenshot [path] run <path> reset exit`.
+Shell commands: `help pwd cd ls cat cp mv rm mkdir info screenshot [path] run <path> mc date reset exit`.
+
+## Memory cards
+```
+ssh <ip> mc ls                                   # both slots: free blocks, number, size, GAMEID/name
+ssh <ip> mc get A GALE01/SomeSave > save.gci     # back up; the name alone or @number works too
+ssh <ip> mc put A < save.gci                     # restore; -f replaces an existing file
+ssh <ip> mc get -r A SCGC00/list > list.bin      # only the data, without the .gci header
+ssh <ip> mc put -r A SCGC00/list < list.bin      # plain data, padded with zeros to whole blocks
+ssh <ip> mc rm A SCGC00/list
+```
+With the client: `gcsh mc get A <file> [local]`, `gcsh mc put [-f] A <file.gci>`, `gcsh mc put -r [-f] A <local> <GAMEID/name>`.
+- `put` reads the file back and compares it. With `-f` the old version stays in memory and is put back if writing fails; do not pull the card or the power meanwhile.
+- Existing files are only replaced with `-f`; `rm` does not ask. A card that is not formatted is never formatted.
+- The card is mounted per command, so you can swap cards. A slot that holds an SD Gecko is skipped. Files up to 6 MB.
+- The modification time and the copy counter are not restored. Some games tie a save to one card; those saves do not work on another one.
+
+## When the network does not come up
+gcsh keeps trying in the background and continues by itself once it gets an address. What happened is in `SD:/gcsh/netlog.txt`
+(`ssh <ip> cat /gcsh/netlog.txt`, or read the card on a computer): one line per normal start, and when something fails the
+error, which devices answer, and for a W5500 adapter the link state and whether packets go out (`sent`) and come in (`received`).
+A lost link or a changed address while gcsh runs is logged too. Above 128 KB the log moves to `netlog.old`.
+**A** restarts gcsh from `/apps/gcsh/default.dol`, **START** returns to your loader.
 
 ## Large files (ISOs) and fragmentation
 - `put` over `scp` restarts from zero. `gcsh put -r <local> <remote>` resumes an interrupted upload (`sftp reput`, writes from the current remote size). Verify the tail afterwards, because FAT only records the size on a clean close.
@@ -72,6 +98,7 @@ Docker or podman is enough (toolchain from the `ghcr.io/extremscorner/libogc2` i
 ```
 ./build.sh                 # → gcsh.dol
 make -f Makefile.host && ./hosttest /tmp/root 2222    # the same server on a PC, to test with real ssh/scp/sftp
+tests/mctest.sh            # the mc commands against a simulated memory card
 ```
 
 ## License

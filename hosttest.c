@@ -22,9 +22,13 @@ uint8_t *plat_grab(uint32_t *w, uint32_t *h) {
     return p;
 }
 static uint8_t *dolbuf;
-uint8_t *plat_dol_buffer(uint32_t len) { (void)len; if (!dolbuf) dolbuf = malloc(MAX_DOL); return dolbuf; }
+uint8_t *plat_dol_buffer(uint32_t len) { (void)len; if (!dolbuf) dolbuf = aligned_alloc(32, MAX_DOL); return dolbuf; }
 int plat_dol_valid(const uint8_t *b, uint32_t n) { return n >= 0x100 && b[0] == 0; }
 void plat_dol_launch(uint8_t *b, uint32_t n) { fprintf(stderr, "[host] zou DOL starten: %u bytes\n", (unsigned)n); }
+static int64_t clk;
+int plat_clock_get(uint32_t *rtc, uint32_t *bias) { *rtc = 1; *bias = (uint32_t)(clk - 946684801); return 1; }
+int plat_clock_set(int64_t t) { clk = t; fprintf(stderr, "[host] klok: %lld\n", (long long)t); return 1; }
+int plat_sd_slot(void) { return -1; }
 void plat_reset(void) { fprintf(stderr, "[host] reset\n"); }
 int plat_speed(io_t *io, const char *line) { (void)io; (void)line; return 0; }
 void plat_set_user(const char *n, uint32_t l) { (void)n; (void)l; }

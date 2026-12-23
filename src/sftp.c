@@ -8,6 +8,7 @@
 #include <time.h>
 #include <unistd.h>
 #include "plat.h"
+#include "sdio.h"
 #include "shell.h"
 
 enum { FXP_INIT = 1, FXP_VERSION, FXP_OPEN, FXP_CLOSE, FXP_READ, FXP_WRITE, FXP_LSTAT, FXP_FSTAT, FXP_SETSTAT, FXP_FSETSTAT,
@@ -97,13 +98,13 @@ static void handle_pkt(sess_t *s, sftp_t *t, const uint8_t *pk, uint32_t len) {
         if (want > 32768) want = 32768;
         w_t w = {0}; w8(&w, FXP_DATA); w32(&w, id); w32(&w, 0);
         uint8_t *b = malloc(want ? want : 1); fseek(h->f, (long)off, SEEK_SET);
-        size_t got = fread(b, 1, want, h->f);
+        size_t got = sd_fread(b, want, h->f);
         if (got == 0) { free(b); free(w.p); status(s, id, ferror(h->f) ? FAIL : EOF_, ferror(h->f) ? "read error" : "EOF"); return; }
         w.len = 0; w8(&w, FXP_DATA); w32(&w, id); wstr(&w, b, got); free(b); send_pkt(s, &w); return; }
     case FXP_WRITE: {
         handle_t *h = get_h(t, &r); uint64_t off = r64(&r); const uint8_t *d = rstr(&r, &n);
         if (!h || !h->f || r.bad) { status(s, id, FAIL, "invalid handle"); return; }
-        if (fseek(h->f, (long)off, SEEK_SET) || fwrite(d, 1, n, h->f) != n) { status(s, id, FAIL, "write error"); return; }
+        if (fseek(h->f, (long)off, SEEK_SET) || sd_fwrite(d, n, h->f) != n) { status(s, id, FAIL, "write error"); return; }
         status(s, id, OK, "OK"); return; }
     case FXP_LSTAT: case FXP_STAT: {
         const uint8_t *p = rstr(&r, &n); real_of(p, n, lg, rl); struct stat st;

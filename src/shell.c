@@ -5,8 +5,11 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include "sdio.h"
+#include "mc.h"
 #include "plat.h"
 #include "shell.h"
 extern uint32_t ld_variant;   // loader-masker (loader.c); op de host in hosttest.c
@@ -32,7 +35,8 @@ typedef struct {
     char cwd[256];
     char line[256]; int len, esc;
     // stream-modus (put/run via stdin)
-    int mode;            // 0 = shell, 1 = put, 2 = run (stdin)
+    int mode;            // 0 = shell, 1 = put, 2 = run (stdin), 3 = mc put
+    mc_put_t mc;
     FILE *f; uint8_t *buf; uint32_t blen; int fail;
 } shell_t;
 
@@ -96,7 +100,7 @@ static int cmd_cat(sess_t *s, shell_t *sh, const char *arg) {
     char lp[512], rp[600]; fs_abs(sh->cwd, arg, lp, sizeof lp); fs_real(lp, rp, sizeof rp);
     FILE *f = fopen(rp, "rb"); if (!f) { out(s, "cat: %s: %s\n", lp, strerror(errno)); return 1; }
     static uint8_t buf[16384]; size_t n;
-    while (!s->closed && (n = fread(buf, 1, sizeof buf, f)) > 0) if (ch_write(s, buf, n)) break;
+    while (!s->closed && (n = sd_fread(buf, sizeof buf, f)) > 0) if (ch_write(s, buf, n)) break;
     fclose(f); return 0;
 }
 static int cmd_cp(sess_t *s, shell_t *sh, const char *a, const char *b) {
@@ -106,7 +110,7 @@ static int cmd_cp(sess_t *s, shell_t *sh, const char *a, const char *b) {
     FILE *in = fopen(r1, "rb"); if (!in) { out(s, "cp: %s: %s\n", l1, strerror(errno)); return 1; }
     FILE *o = fopen(r2, "wb"); if (!o) { out(s, "cp: %s: %s\n", l2, strerror(errno)); fclose(in); return 1; }
     static uint8_t buf[16384]; size_t n; int rc = 0;
-    while ((n = fread(buf, 1, sizeof buf, in)) > 0) if (fwrite(buf, 1, n, o) != n) { out(s, "cp: write error\n"); rc = 1; break; }
+    while ((n = sd_fread(buf, sizeof buf, in)) > 0) if (sd_fwrite(buf, n, o) != n) { out(s, "cp: write error\n"); rc = 1; break; }
     fclose(in); if (fclose(o)) rc = 1; return rc;
 }
 static int cmd_mv(sess_t *s, shell_t *sh, const char *a, const char *b) {
@@ -151,8 +155,26 @@ static int cmd_runfile(sess_t *s, shell_t *sh, const char *a) {
 }
 
 static const char *HELP =
-    "commands: help pwd cd ls cat cp mv rm mkdir info screenshot [path] run <path> reset exit\n"
-    "exec forms: ssh gc screenshot > x.png | ssh gc run < app.dol | ssh gc put /path < file | scp/sftp work too\n";
+    "commands: help pwd cd ls cat cp mv rm mkdir info screenshot [path] run <path> mc date reset exit\n"
+    "exec forms: ssh gc screenshot > x.png | ssh gc run < app.dol | ssh gc put /path < file | scp/sftp work too\n"
+    "memory cards: mc ls | mc get A <file> > x.gci | mc put A < x.gci | mc rm A <file> (mc: all options)\n"
+    "clock: date | date YYYY-MM-DD HH:MM:SS (local time)\n";
+
+static int cmd_date(sess_t *s, int argc, char **argv) {
+    if (argc != 1 && argc != 3) { out(s, "usage: date [YYYY-MM-DD HH:MM:SS]\n"); return 2; }
+    if (argc == 3) {
+        struct tm m = {0}, *b; int y, mo, d, h, mi, se; char x;
+        if (sscanf(argv[1], "%d-%d-%d%c", &y, &mo, &d, &x) != 3 || sscanf(argv[2], "%d:%d:%d%c", &h, &mi, &se, &x) != 3) { out(s, "usage: date [YYYY-MM-DD HH:MM:SS]\n"); return 2; }
+        m.tm_year = y - 1900; m.tm_mon = mo - 1; m.tm_mday = d; m.tm_hour = h; m.tm_min = mi; m.tm_sec = se;
+        time_t t = mktime(&m); b = localtime(&t);   // mktime schuift 30 februari door: dan klopt de datum niet meer
+        if (y < 2000 || y > 2099 || !b || b->tm_mon != mo - 1 || b->tm_mday != d || b->tm_hour != h || b->tm_min != mi || b->tm_sec != se) { out(s, "date: not a valid date and time\n"); return 1; }
+        if (!plat_clock_set(t)) { out(s, "date: could not set the clock\n"); return 1; }
+    }
+    char w[32]; uint32_t rtc, bias; time_t t = time(NULL); struct tm *m = localtime(&t);
+    if (!m || !strftime(w, sizeof w, "%Y-%m-%d %H:%M:%S", m)) strcpy(w, "?");
+    if (!plat_clock_get(&rtc, &bias)) { out(s, "%s (clock chip does not answer)\n", w); return 1; }
+    out(s, "%s (clock chip %u, offset %u)\n", w, (unsigned)rtc, (unsigned)bias); return 0;
+}
 
 // Returns exit code; stream-commando's zetten sh->mode en geven -1 terug (kanaal blijft open)
 static int run_cmd(sess_t *s, shell_t *sh, int argc, char **argv, int is_exec) {
@@ -167,7 +189,13 @@ static int run_cmd(sess_t *s, shell_t *sh, int argc, char **argv, int is_exec) {
         while (done < total && !s->closed) { if (ch_write(s, blk, sizeof blk)) break; done += sizeof blk; }
         uint32_t ms = plat_ms() - t0; plat_log("ssh speed: %lu KB in %u ms = %u KB/s\n", done / 1024, (unsigned)ms, ms ? (unsigned)(done * 1000 / 1024 / ms) : 0); return 0;
     }
-    if (!strcmp(c, "reset")) { out(s, "reset (starts /swiss-gc.dol, else hot reset)...\n"); ch_exit(s, 0); plat_reset(); return 0; }
+    if (!strcmp(c, "date")) return cmd_date(s, argc, argv);
+    if (!strcmp(c, "mc")) {
+        int rc = mc_cmd(s, argc, argv, is_exec, &sh->mc);
+        if (rc == MC_STREAM) { sh->mode = 3; sh->buf = plat_dol_buffer(0); sh->blen = 0; }
+        return rc;
+    }
+    if (!strcmp(c, "reset")) { out(s, "reset (back to the loader on the SD, else hot reset)...\n"); ch_exit(s, 0); plat_reset(); return 0; }
     if (!strcmp(c, "screenshot")) return cmd_screenshot(s, sh, argc > 1 ? argv[1] : NULL, is_exec && !s->pty && argc == 1);
     if (!strcmp(c, "run") && (argc == 1 || (argc == 2 && argv[1][0] >= '0' && argv[1][0] <= '9')) && is_exec) {   // stdin = DOL; optioneel een loader-masker (zie loader.c)
         if (argc == 2) ld_variant = (uint32_t)atoi(argv[1]);
@@ -212,8 +240,8 @@ static int tokenize(char *line, char **argv, int max) {
 
 static void stream_data(sess_t *s, const uint8_t *d, uint32_t n) {
     shell_t *sh = s->hdata;
-    if (sh->mode == 1) { if (!sh->fail && (fwrite(d, 1, n, sh->f) != n || ferror(sh->f))) sh->fail = 1; }
-    else if (sh->mode == 2) {
+    if (sh->mode == 1) { if (!sh->fail && (sd_fwrite(d, n, sh->f) != n || ferror(sh->f))) sh->fail = 1; }
+    else if (sh->mode == 2 || sh->mode == 3) {
         if (sh->blen + n > MAX_DOL) sh->fail = 1;
         if (!sh->fail) { memcpy(sh->buf + sh->blen, d, n); sh->blen += n; }
     }
@@ -232,6 +260,10 @@ static void stream_eof(sess_t *s) {
         out(s, "DOL started (%u bytes)\n", (unsigned)sh->blen);
         ch_exit(s, 0);
         plat_dol_launch(sh->buf, sh->blen);
+    } else if (sh->mode == 3) {
+        char msg[256]; int rc = 1;
+        if (sh->fail) snprintf(msg, sizeof msg, "mc: file is larger than 6 MB\n"); else rc = mc_put_finish(&sh->mc, sh->buf, sh->blen, msg, sizeof msg);
+        out(s, "%s", msg); ch_exit(s, rc);
     }
 }
 

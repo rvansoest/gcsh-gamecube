@@ -3,11 +3,15 @@
 Usage: gcsh [-H host] <cmd> ...   (the host can also be set in $GCSH_HOST)
   info | ls [path] | get <path> [local] | put <local> <path> | cp a b | mv a b | rm path | mkdir path
   put -r <local> <path>   (resume an interrupted upload via sftp reput; may fragment the file, see README)
+  mc ls [A|B] | mc get [-r] A|B <file> [local] | mc put [-f] A|B <file.gci> | mc put -r [-f] A|B <local> <GAMEID/name> | mc rm A|B <file>
+                          (memory cards; get writes a .gci, -r = only the data, -f = replace an existing file)
+  date | date set         (show the clock of the console / set it to the time of this computer)
   screenshot [file.png] | run <file.dol> [loader mask] | runfile <path on SD> | reset | shell
 """
 import os
 import subprocess
 import sys
+import time
 
 
 def ssh_cmd(host, *args, stdin=None, stdout=None):
@@ -23,6 +27,33 @@ def scp_cmd(*args):
 def q(a):
     """gcsh splits on spaces and only knows "double quotes": quote paths with spaces or parentheses."""
     return '"%s"' % a if any(c in a for c in " \t()") and not a.startswith('"') else a
+
+
+def mc(host, args):
+    """Memory cards: 'ls' and 'rm' go straight to the server, 'get'/'put' stream one file."""
+    sub, rest = args[0] if args else "", args[1:]
+    flags = []
+    while rest and rest[0] in ("-r", "-f"):
+        flags.append(rest.pop(0))
+    if sub == "get" and len(rest) in (2, 3):
+        slot, name = rest[:2]
+        # one path component, so a file name from the card cannot point elsewhere
+        base = name.replace("/", "_") + ("" if "-r" in flags else ".gci")
+        out = rest[2] if len(rest) == 3 else base
+        res = subprocess.run(["ssh", "-o", "LogLevel=ERROR", "-o", "StrictHostKeyChecking=no", host,
+                              "mc", "get", *flags, slot, q(name)], stdout=subprocess.PIPE)
+        if res.returncode:   # the server reports errors on stdout
+            sys.exit(res.stdout.decode(errors="replace").strip() or res.returncode)
+        with open(out, "wb") as f:
+            f.write(res.stdout)
+        print(f"Saved as {out} ({len(res.stdout)} bytes)")
+        sys.exit(0)
+    if sub == "put" and len(rest) == (3 if "-r" in flags else 2):
+        with open(rest[1], "rb") as f:
+            sys.exit(ssh_cmd(host, "mc", "put", *flags, rest[0], *map(q, rest[2:]), stdin=f).returncode)
+    if sub in ("ls", "rm"):
+        sys.exit(ssh_cmd(host, "mc", sub, *flags, *map(q, rest)).returncode)
+    sys.exit(__doc__)
 
 
 def main():
@@ -70,6 +101,11 @@ def main():
     elif cmd in ("cp", "mv", "rm", "mkdir", "runfile", "reset"):
         res = ssh_cmd(host, "run" if cmd == "runfile" else cmd, *map(q, args))   # the server only knows 'run <path>'; runfile is an alias
         sys.exit(res.returncode)
+    elif cmd == "date" and args[:1] == ["set"]:
+        res = ssh_cmd(host, "date", *time.strftime("%Y-%m-%d %H:%M:%S").split())
+        sys.exit(res.returncode)
+    elif cmd == "mc":
+        mc(host, args)
     elif cmd == "run":
         if not args:
             sys.exit("Usage: gcsh run <file.dol>")
