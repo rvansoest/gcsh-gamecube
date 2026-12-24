@@ -10,7 +10,7 @@
 #include <sys/stat.h>
 #include "shell.h"
 
-#define BANNER "SSH-2.0-gcsh_0.14"
+#define BANNER "SSH-2.0-gcsh_0.15"
 #define MAXPKT (256 * 1024)
 #define OUR_WIN (32 * 1024)
 #define OUR_MAXPKT 4096
@@ -467,7 +467,7 @@ void ssh_serve(io_t *io) {
     if (!strncmp(vc, "SEND ", 5) || !strncmp(vc, "RECV ", 5)) { plat_speed(io, vc); goto out; }   // geen SSH-client: ruwe snelheidstest
     if (do_kex(&S, vc)) { plat_log("ssh: handshake failed (client wants other algorithms?)\n"); goto out; }
     if (do_auth(&S)) { plat_log("ssh: key refused (A = pair)\n"); goto out; }
-    t->authed = 1;
+    t->authed = 1; io->authed = 1;
     while (!S.closed) {
         uint32_t pl; uint8_t *p;
         if (t->pend_len || t->pend_eof) {          // eerst wat tijdens een wacht binnenkwam

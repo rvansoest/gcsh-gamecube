@@ -7,7 +7,7 @@ include $(DEVKITPRO)/libogc2/gamecube_rules
 TARGET   := gcsh
 SOURCES  := src
 CFLAGS   := -MMD -MP -g -O2 -Wall $(MACHDEP) -I$(LIBOGC_INC) -Isrc -Isrc/mc
-LDFLAGS  := -g $(MACHDEP) -Wl,-Map,$(TARGET).map
+LDFLAGS  := -g $(MACHDEP) -Wl,-Map,$(TARGET).map -Wl,--wrap=EXI_GetID   # zie netlog.c
 LIBS     := -lfat -lbba -logc -lm
 OBJS     := $(patsubst %.c,build/%.o,$(wildcard $(SOURCES)/*.c $(SOURCES)/mc/*.c))
 

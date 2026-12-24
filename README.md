@@ -89,7 +89,7 @@ A lost link or a changed address while gcsh runs is logged too. Above 128 KB the
 - The crypto is [Monocypher](https://monocypher.org); entropy on a GameCube is weak (timing jitter), so this is for your LAN, not for the internet.
 
 ## Limits
-- One connection at a time, one channel. `.dol` files up to 6 MB; their sections must stay below `0x810FF000`.
+- One connection at a time, one channel. A client that says nothing is dropped after 5 seconds, and an idle one after 10 seconds, but only when another client is waiting; the reason goes to `netlog.txt`. `.dol` files up to 6 MB; their sections must stay below `0x810FF000`.
 - After `run`, the server is gone (the new program owns the console). `gcsh` ≥ 0.4 hands over the heap start address correctly, so large programs start fine.
 - The server only knows its own screen; to screenshot your own program, link an SSH server into it (future work).
 

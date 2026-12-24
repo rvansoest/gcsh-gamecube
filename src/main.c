@@ -91,7 +91,7 @@ void plat_log(const char *fmt, ...) {
 }
 void plat_set_user(const char *n, uint32_t l) { if (l > sizeof ui_user - 1) l = sizeof ui_user - 1; memcpy(ui_user, n, l); ui_user[l] = 0; draw_status(); }
 const char *plat_info(void) {
-    snprintf(infobuf, sizeof infobuf, "gcsh/0.14 (" __DATE__ " " __TIME__ ") ip=%s sd=%s", ip, fs_ok ? "yes" : "no");
+    snprintf(infobuf, sizeof infobuf, "gcsh/0.15 (" __DATE__ " " __TIME__ ") ip=%s sd=%s", ip, fs_ok ? "yes" : "no");
     return infobuf;
 }
 uint8_t *plat_dol_buffer(uint32_t len) { (void)len; return dol_buffer(); }
@@ -187,10 +187,40 @@ static int sd_init(void) {
 }
 
 // ---- netwerk-io voor ssh.c ----
-static int net_rd(void *c, void *b, int n) { pool_mix((u32)gettick()); int r = net_recv(*(s32 *)c, b, n, 0); pool_mix((u32)gettick() ^ (u32)r); return r; }
-static int net_wr(void *c, const void *b, int n) {
-    const u8 *p = b;
-    while (n > 0) { s32 k = net_send(*(s32 *)c, p, n > 1400 ? 1400 : n, 0); if (k <= 0) return -1; p += k; n -= k; }
+// Er is maar een verbinding tegelijk. Een client die niets zegt of verdwenen is, mag de volgende daarom niet eindeloos ophouden.
+#define T_FIRST 5000     // eerste teken van een nieuwe verbinding (ms)
+#define T_LOGIN 30000    // hele aanmelding
+#define T_IDLE  10000    // ingelogd en stil: pas sluiten als een ander wacht
+#define T_SEND  30000    // de andere kant neemt niets meer aan
+typedef struct { s32 c, srv; io_t io; u32 t0; int got; const char *why; } conn_t;
+static int sock_ready(s32 s, int wr, int ms) {
+    fd_set f; FD_ZERO(&f); FD_SET(s, &f); struct timeval tv = {ms / 1000, ms % 1000 * 1000};
+    return net_select(s + 1, wr ? NULL : &f, wr ? &f : NULL, NULL, &tv) > 0;
+}
+static int net_rd(void *ctx, void *b, int n) {
+    conn_t *q = ctx; u32 t = plat_ms(); pool_mix((u32)gettick());
+    while (!sock_ready(q->c, 0, 250)) {
+        u32 now = plat_ms();
+        if (!q->got && now - q->t0 >= T_FIRST) q->why = "it said nothing";
+        else if (!q->io.authed && now - q->t0 >= T_LOGIN) q->why = "the login took too long";
+        else if (!q->io.authed && now - q->t0 >= T_IDLE && sock_ready(q->srv, 0, 0)) q->why = "login not finished while another client was waiting";
+        else if (q->io.authed && now - t >= T_IDLE && sock_ready(q->srv, 0, 0)) q->why = "idle while another client was waiting";
+        if (q->why) return -1;
+    }
+    int r = net_recv(q->c, b, n, 0); if (r > 0) q->got = 1;
+    pool_mix((u32)gettick() ^ (u32)r); return r;
+}
+static int net_wr(void *ctx, const void *b, int n) {
+    conn_t *q = ctx; const u8 *p = b;
+    while (n > 0) {
+        u32 t = plat_ms();
+        while (!sock_ready(q->c, 1, 250)) {   // klaar = meer dan 5840 bytes vrij, dus net_send blokkeert daarna niet
+            u32 err = 0, el = plat_ms() - t; socklen_t l = sizeof err;
+            if (net_getsockopt(q->c, SOL_SOCKET, SO_ERROR, &err, &l) < 0 || err) return -1;
+            if (el >= T_SEND || (el >= T_IDLE && sock_ready(q->srv, 0, 0))) { q->why = "it stopped receiving"; return -1; }
+        }
+        s32 k = net_send(q->c, p, n > 1400 ? 1400 : n, 0); if (k <= 0) return -1; p += k; n -= k;
+    }
     return 0;
 }
 
@@ -215,13 +245,13 @@ static void pad_loop(void) {
 //   SEND: de GameCube stuurt n bytes (de pc meet).  RECV: de pc stuurt n bytes (de GameCube meet en meldt "DONE <bytes> <ms>").
 // Niet-blokkerend met een tijdslimiet, zodat een afgebroken test de hoofdlus nooit kan blokkeren.
 int plat_speed(io_t *io, const char *line) {
-    s32 c = *(s32 *)io->ctx; static u8 buf[8192];
+    s32 c = ((conn_t *)io->ctx)->c; static u8 buf[8192];
     unsigned long total = strtoul(line + 5, NULL, 10); if (total > 200u * 1024 * 1024) total = 200u * 1024 * 1024;
     for (unsigned i = 0; i < sizeof buf; i++) buf[i] = (u8)(i * 31);
     net_fcntl(c, 4, O_NONBLOCK);
     u64 t0 = gettime(), dead = t0 + secs_to_ticks(20); unsigned long done = 0; int ok = 1;
     if (!strncmp(line, "SEND ", 5)) {
-        while (done < total && ok) { unsigned long k = total - done > sizeof buf ? sizeof buf : total - done; s32 r = net_send(c, buf, k, 0);
+        while (done < total && ok) { unsigned long k = total - done > 5840 ? 5840 : total - done; s32 r = sock_ready(c, 1, 100) ? net_send(c, buf, k, 0) : -11;
             if (r > 0) done += r; else if (r == -11) usleep(500); else ok = 0; if (gettime() > dead) ok = 0; }
         unsigned ms = (unsigned)ticks_to_millisecs(gettime() - t0); printf("speed SEND%s: %lu KB in %u ms = %u KB/s\n", ok ? "" : " (aborted)", done / 1024, ms, ms ? (unsigned)(done * 1000 / 1024 / ms) : 0);
     } else {
@@ -243,6 +273,7 @@ static void *cfg_thread(void *arg) { (void)arg; cfg_ret = if_config(ip, NULL, NU
 static void net_start(void) {
     // Eerst het netwerk, dan pas de SD: het proben van SD-slots A/B zit op hetzelfde EXI-kanaal (0) als de BBA.
     printf("BBA + DHCP...\n");
+    netlog_wait_adapter();
     u32 t0 = plat_ms(); static lwp_t th;
     if (LWP_CreateThread(&th, cfg_thread, NULL, NULL, 64 * 1024, 64) < 0) cfg_thread(NULL);
     while (!cfg_done && plat_ms() - t0 < 45000) {   // eigen draad: hangt de adapter, dan blijft START werken en komt er een log
@@ -253,7 +284,7 @@ static void net_start(void) {
     int hung = !cfg_done; s32 r = hung ? 0 : cfg_ret; u32 took = plat_ms() - t0;
     fs_ok = sd_init();
     if (hung || r < 0 || !net_gethostip()) {
-        netlog("NETWORK FAILED: %s, code %d, after %u ms (gcsh 0.14)", hung ? "adapter start hangs" : r == -1 ? "no adapter found" : "no link or no DHCP answer", (int)r, (unsigned)took);
+        netlog("NETWORK FAILED: %s, code %d, after %u ms (gcsh 0.15)", hung ? "adapter start hangs" : r == -1 ? "no adapter found" : "no link or no DHCP answer", (int)r, (unsigned)took);
         netlog_devices(); netlog_adapter(); netlog_flush();
         printf("\nNetwork failed: %s (code %d).\n", hung ? "the adapter does not respond" : r == -1 ? "no adapter found" : "no link or no DHCP answer yet", (int)r);
         printf("%s\n", fs_ok ? "Details: SD:/gcsh/netlog.txt" : "No SD card, so no log.");
@@ -277,7 +308,7 @@ static void net_start(void) {
         }
         snprintf(ip, sizeof ip, "%s", inet_ntoa((struct in_addr){net_gethostip()}));
         netlog("network came up after all, %u ms after the start, ip %s", (unsigned)(plat_ms() - t0), ip); netlog_adapter();
-    } else netlog("network ok in %u ms, ip %s (gcsh 0.14)", (unsigned)took, ip);
+    } else netlog("network ok in %u ms, ip %s (gcsh 0.15)", (unsigned)took, ip);
     netlog_flush();
     printf("IP: %s\n", ip);
 }
@@ -298,8 +329,8 @@ int main(void) {
     // Bovenste deel van MEM1 vrijhouden voor de DOL-buffer + loader-stub (zie loader.c)
     SYS_SetArena1Hi((void *)(0x81700000u - 0x1000 - MAX_DOL - 0x1000));
     video_init();
-    LWP_MutexInit(&ui_lock, false);
-    printf("\n\n  gcsh 0.14 (SSH)  build " __DATE__ " " __TIME__ "\n  ==============\n\n");
+    LWP_MutexInit(&ui_lock, false); netlog_init();
+    printf("\n\n  gcsh 0.15 (SSH)  build " __DATE__ " " __TIME__ "\n  ==============\n\n");
     net_start();
     printf("ssh <user>@%s\nA = pair (60 s): the next ssh key that connects is accepted\nSTART = back to the loader\n", ip);
 
@@ -324,8 +355,12 @@ static void *server_thread(void *arg) {
             printf("\n>>> connection from %s <<<\n", ui_ip);
             net_fcntl(c, 4, 0);   // accepted socket weer blokkerend
             cur_sock = c;
-            io_t io = {net_rd, net_wr, &c};
-            ssh_serve(&io);
+            conn_t q = {.c = c, .srv = srv, .t0 = plat_ms()}; q.io = (io_t){net_rd, net_wr, &q, 0};
+            ssh_serve(&q.io);
+            if (q.why) {
+                printf("dropped %s: %s\n", ui_ip, q.why);
+                netlog("connection from %s dropped after %u s: %s", ui_ip, (unsigned)((plat_ms() - q.t0) / 1000), q.why); netlog_flush();
+            }
             net_close(c); cur_sock = -1;
             ui_connected = 0; draw_status();
             printf("connection from %s closed\n", ui_ip);

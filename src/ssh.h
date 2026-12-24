@@ -7,6 +7,7 @@ typedef struct io {
     int (*rd)(void *ctx, void *buf, int n);        // blokkerend, >0 = bytes, <=0 = fout/EOF
     int (*wr)(void *ctx, const void *buf, int n);  // schrijft alles, 0 = ok, <0 = fout
     void *ctx;
+    int authed;                                    // 1 = ingelogd (dan gelden ruimere tijdslimieten)
 } io_t;
 
 typedef struct sess sess_t;
